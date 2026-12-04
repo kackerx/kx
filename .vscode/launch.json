@@ -1,0 +1,20 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug kx claw",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/claw",
+      "args": [],
+      "dlvCwd": "${workspaceFolder}",
+      "outputMode": "remote",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "DEEPSEEK_API_KEY": "${env:DEEPSEEK_API_KEY}",
+        "NO_PROXY": "localhost,127.0.0.1,goproxy.cn,golang.google.cn"
+      }
+    }
+  ]
+}

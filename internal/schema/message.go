@@ -14,8 +14,9 @@ type Message struct {
 	Role    Role   `json:"role,omitempty"`
 	Content string `json:"content,omitempty"`
 
-	ToolCalls  []ToolCall `json:"tool_calls"`
-	ToolCallID string     `json:"tool_call_id"`
+	ToolCalls        []ToolCall `json:"tool_calls"`
+	ToolCallID       string     `json:"tool_call_id"`
+	ReasoningContent string
 }
 
 type Messages []*Message
