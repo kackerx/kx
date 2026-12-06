@@ -37,11 +37,9 @@ func (op *OpenAIProvider) Generate(ctx context.Context, messages schema.Messages
 		case schema.RoleSystem:
 			msgs = append(msgs, openai.SystemMessage(msg.Content))
 		case schema.RoleUser:
-			if msg.ToolCallID != "" {
-				msgs = append(msgs, openai.ToolMessage(msg.Content, msg.ToolCallID))
-			} else {
-				msgs = append(msgs, openai.UserMessage(msg.Content))
-			}
+			msgs = append(msgs, openai.UserMessage(msg.Content))
+		case schema.RoleTool:
+			msgs = append(msgs, openai.ToolMessage(msg.Content, msg.ToolCallID))
 		case schema.RoleAssistant:
 			astParam := openai.ChatCompletionAssistantMessageParam{}
 			if msg.Content != "" {
@@ -81,7 +79,9 @@ func (op *OpenAIProvider) Generate(ctx context.Context, messages schema.Messages
 			params = shared.FunctionParameters(m)
 		} else {
 			b, _ := json.Marshal(tools.InputSchema)
-			_ = json.Unmarshal(b, params)
+			if err := json.Unmarshal(b, &params); err != nil {
+				return nil, err
+			}
 		}
 
 		openaiTools = append(openaiTools, openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
@@ -110,10 +110,15 @@ func (op *OpenAIProvider) Generate(ctx context.Context, messages schema.Messages
 	}
 
 	choice := resp.Choices[0].Message
+	var reasoning string
+	if raw := choice.JSON.ExtraFields["reasoning_content"].Raw(); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &reasoning)
+	}
+
 	retMsg := &schema.Message{
 		Role:             schema.RoleAssistant,
 		Content:          choice.Content,
-		ReasoningContent: choice.JSON.ExtraFields["reasoning_content"].Raw(),
+		ReasoningContent: reasoning,
 	}
 
 	for _, tc := range choice.ToolCalls {

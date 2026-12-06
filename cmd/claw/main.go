@@ -8,6 +8,7 @@ import (
 	"github.com/kackerx/kx/internal/core"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
+	"github.com/kackerx/kx/internal/tools"
 )
 
 type MockRegistry struct {
@@ -42,11 +43,12 @@ func (mo *MockRegistry) Execute(ctx context.Context, call schema.ToolCall) schem
 
 func main() {
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
-	r := &MockRegistry{}
 	w, _ := os.Getwd()
+	r := tools.NewRegistry()
+	r.Register(tools.NewReadFileTool(w))
 
-	core := core.NewAgentCore(p, r, w, true)
-	err := core.Run(context.Background(), "我想去北京跑步, 天气如何")
+	core := core.NewAgentCore(p, r, w)
+	err := core.Run(context.Background(), "使用工具读取hello.txt, 我的名字是什么")
 	if err != nil {
 		panic(err)
 	}

@@ -10,12 +10,11 @@ import (
 	"github.com/kackerx/kx/internal/tools"
 )
 
-func NewAgentCore(p provider.LLMProvider, r tools.Registry, workspace string, enableThinking bool) *AgentCore {
+func NewAgentCore(p provider.LLMProvider, r tools.Registry, workspace string) *AgentCore {
 	return &AgentCore{
-		provider:       p,
-		registry:       r,
-		Workspace:      workspace,
-		EnableThinking: enableThinking,
+		provider:  p,
+		registry:  r,
+		Workspace: workspace,
 	}
 }
 
@@ -23,55 +22,57 @@ type AgentCore struct {
 	provider provider.LLMProvider
 	registry tools.Registry
 
-	Workspace      string
-	EnableThinking bool
+	Workspace string
 }
 
+const maxStep = 15
+
 func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
-	slog.InfoContext(ctx, "[core]", "workspace", a.Workspace, "thinking phase", a.EnableThinking)
+	slog.InfoContext(ctx, "[core]", "workspace", a.Workspace)
 	contextHistory := schema.Messages{
 		{Role: schema.RoleSystem, Content: "You are kx-claw, an expert coding assistant. You have full access to tools"},
 		{Role: schema.RoleUser, Content: userPrompt},
 	}
 
-	stepCount := 0
-	for {
-		stepCount++
-		slog.InfoContext(ctx, "[core] step", "count", stepCount)
+	toolCount := map[string]int{}
 
-		if a.EnableThinking {
-			slog.InfoContext(ctx, "[core] Phase 1 剥离工具慢思考")
-			respMsg, err := a.provider.Generate(ctx, contextHistory, nil)
-			if err != nil {
-				return fmt.Errorf("thinking err: %w", err)
-			}
-
-			if respMsg.Content != "" {
-				fmt.Printf("🤖: %s\n", respMsg.Content)
-				contextHistory = append(contextHistory, respMsg)
-			}
+	for step := range maxStep {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		slog.InfoContext(ctx, "[core] Phase 2 恢复工具")
+		slog.InfoContext(ctx, "[core] step==============================", "count", step)
 		respMsg, err := a.provider.Generate(ctx, contextHistory, a.registry.GetAvailableTools())
 		if err != nil {
 			return err
 		}
 
 		contextHistory = append(contextHistory, respMsg)
-
 		if respMsg.Content != "" {
 			fmt.Printf("🤖: %s\n", respMsg.Content)
 		}
 
 		if len(respMsg.ToolCalls) == 0 {
 			slog.InfoContext(ctx, "[core] tool end")
-			break
+			return nil
 		}
 
 		slog.InfoContext(ctx, "[core] 请求执行工具", "count", len(respMsg.ToolCalls))
 		for _, tool := range respMsg.ToolCalls {
-			slog.InfoContext(ctx, "[core] tool call", "tool", tool.Name, "args", string(tool.Arguments))
+			name := tool.Name
+			args := string(tool.Arguments)
+			key := name + "\x00" + args
+			if cnt := toolCount[key]; cnt >= 3 {
+				contextHistory = append(contextHistory, &schema.Message{
+					Role:       schema.RoleTool,
+					Content:    fmt.Sprintf("工具: %s, 连续同参数: %s, 执行%d次, 换一种方式处理", name, args, cnt),
+					ToolCallID: tool.ID,
+				})
+				continue
+			}
+
+			slog.InfoContext(ctx, "[core] tool call", "tool", name, "args", args)
+			toolCount[key]++
 			ret := a.registry.Execute(ctx, tool)
 			if ret.IsError {
 				slog.InfoContext(ctx, "[core] tool err", "output", ret.Output)
@@ -80,12 +81,12 @@ func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 			}
 
 			contextHistory = append(contextHistory, &schema.Message{
-				Role:       schema.RoleUser,
+				Role:       schema.RoleTool,
 				Content:    ret.Output,
 				ToolCallID: tool.ID,
 			})
 		}
 	}
 
-	return nil
+	return fmt.Errorf("[core] 最大次数:%d", maxStep)
 }

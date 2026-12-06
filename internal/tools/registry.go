@@ -1,12 +1,80 @@
 package tools
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"slices"
 
 	"github.com/kackerx/kx/internal/schema"
 )
 
 type Registry interface {
+	Register(tool BaseTool)
 	GetAvailableTools() []schema.ToolDefinition
 	Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult
+}
+
+func NewRegistry() *registry {
+	return &registry{make(map[string]BaseTool)}
+}
+
+type registry struct {
+	tools map[string]BaseTool
+}
+
+func (re *registry) Register(tool BaseTool) {
+	name := tool.Name()
+	if _, ok := re.tools[name]; ok {
+		slog.Warn("[tools] 工具已注册将被覆盖", "name", name)
+	}
+
+	re.tools[name] = tool
+}
+
+func (re *registry) GetAvailableTools() []schema.ToolDefinition {
+	var defs []schema.ToolDefinition
+	for _, item := range re.tools {
+		defs = append(defs, item.Definition())
+	}
+
+	return slices.SortedFunc(slices.Values(defs), func(a, b schema.ToolDefinition) int {
+		return cmp.Compare(a.Name, b.Name)
+	})
+}
+
+func (re *registry) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
+	tool, ok := re.tools[call.Name]
+	if !ok {
+		return schema.ToolResult{
+			ToolCallID: call.ID,
+			Output:     fmt.Sprintf("[tools] 工具不存在: %s", call.Name),
+			IsError:    true,
+		}
+	}
+
+	s, err := tool.Execute(ctx, call.Arguments)
+	if err != nil {
+		return schema.ToolResult{
+			ToolCallID: call.ID,
+			Output:     fmt.Sprintf("[tools] 工具执行错误 %s: %v", call.Name, err),
+			IsError:    true,
+		}
+	}
+
+	return schema.ToolResult{
+		ToolCallID: call.ID,
+		Output:     s,
+		IsError:    false,
+	}
+}
+
+type BaseTool interface {
+	Name() string
+
+	Definition() schema.ToolDefinition
+
+	Execute(ctx context.Context, args json.RawMessage) (string, error)
 }
