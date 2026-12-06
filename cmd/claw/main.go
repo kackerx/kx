@@ -27,13 +27,14 @@ func main() {
 
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
 	w, _ := os.Getwd()
+	reporter := core.NewTerminalReporter()
 	r := tools.NewRegistry()
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
 	r.Register(tools.NewEditFileTool(w))
 	r.Register(tools.NewBashTool(w))
 
-	core := core.NewAgentCore(p, r, w)
+	core := core.NewAgentCore(p, r, reporter, w)
 	err := core.Run(context.Background(), prompt)
 	if err != nil {
 		panic(err)

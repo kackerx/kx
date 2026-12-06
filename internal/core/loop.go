@@ -11,10 +11,16 @@ import (
 	"github.com/kackerx/kx/internal/tools"
 )
 
-func NewAgentCore(p provider.LLMProvider, r tools.Registry, workspace string) *AgentCore {
+func NewAgentCore(
+	p provider.LLMProvider,
+	r tools.Registry,
+	reporter Reporter,
+	workspace string,
+) *AgentCore {
 	return &AgentCore{
 		provider:  p,
 		registry:  r,
+		reporter:  reporter,
 		Workspace: workspace,
 	}
 }
@@ -22,8 +28,10 @@ func NewAgentCore(p provider.LLMProvider, r tools.Registry, workspace string) *A
 type AgentCore struct {
 	provider provider.LLMProvider
 	registry tools.Registry
+	reporter Reporter
 
 	Workspace string
+	mux       sync.Mutex
 }
 
 const maxStep = 15
@@ -42,23 +50,23 @@ func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 			return err
 		}
 
-		slog.InfoContext(ctx, "[core] step==============================", "count", step)
+		a.reporter.OnStepStart(ctx, step)
 		respMsg, err := a.provider.Generate(ctx, contextHistory, a.registry.GetAvailableTools())
 		if err != nil {
 			return err
 		}
 
 		contextHistory = append(contextHistory, respMsg)
-		if respMsg.Content != "" {
-			fmt.Printf("🤖: %s\n", respMsg.Content)
+		if respMsg.Content != "" && len(respMsg.ToolCalls) != 0 {
+			a.reporter.OnStep(ctx, respMsg.Content)
 		}
 
 		if len(respMsg.ToolCalls) == 0 {
-			slog.InfoContext(ctx, "[core] tool end")
+			a.reporter.OnMessage(ctx, respMsg.Content)
 			return nil
 		}
 
-		slog.InfoContext(ctx, "[core] 请求执行工具", "count", len(respMsg.ToolCalls))
+		// slog.InfoContext(ctx, "[core] 请求执行工具", "count", len(respMsg.ToolCalls))
 		observationMsgs := make(schema.Messages, len(respMsg.ToolCalls))
 		var wg sync.WaitGroup
 		for i, tool := range respMsg.ToolCalls {
@@ -75,14 +83,12 @@ func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 					return
 				}
 
-				slog.InfoContext(ctx, "[core] tool call", "tool", name, "args", args)
+				a.mux.Lock()
 				toolCount[key]++
+				a.mux.Unlock()
+				a.reporter.OnToolCall(ctx, tool.Name, string(tool.Arguments))
 				ret := a.registry.Execute(ctx, tool)
-				if ret.IsError {
-					slog.InfoContext(ctx, "[core] tool err", "output", ret.Output)
-				} else {
-					slog.InfoContext(ctx, "[core] tool len", "output len", len(ret.Output))
-				}
+				a.reporter.OnToolResult(ctx, tool.Name, ret.Output, ret.IsError)
 
 				observationMsgs[i] = &schema.Message{Role: schema.RoleTool, ToolCallID: tool.ID, Content: ret.Output}
 			})
