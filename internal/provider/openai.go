@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -102,6 +103,9 @@ func (op *OpenAIProvider) Generate(ctx context.Context, messages schema.Messages
 
 	resp, err := op.client.Chat.Completions.New(ctx, params)
 	if err != nil {
+		if oerr, ok := errors.AsType[*openai.Error](err); ok {
+			return nil, fmt.Errorf("OpenAI/DS status=%d body=%s: %w", oerr.StatusCode, oerr.RawJSON(), err)
+		}
 		return nil, fmt.Errorf("OpenAI/DS: %w", err)
 	}
 

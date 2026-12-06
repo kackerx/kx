@@ -2,53 +2,39 @@ package main
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 	"os"
 
 	"github.com/kackerx/kx/internal/core"
 	"github.com/kackerx/kx/internal/provider"
-	"github.com/kackerx/kx/internal/schema"
 	"github.com/kackerx/kx/internal/tools"
+	"github.com/spf13/pflag"
 )
 
-type MockRegistry struct {
-}
-
-func (mo *MockRegistry) GetAvailableTools() []schema.ToolDefinition {
-	return []schema.ToolDefinition{
-		{
-			Name:        "get_weather",
-			Description: "获取指定城市天气",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"city": map[string]any{
-						"type": "string",
-					},
-				},
-				"required": []string{"city"},
-			},
-		},
-	}
-}
-
-func (mo *MockRegistry) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
-	slog.Info("[tool-call]", "name", call.Name)
-	return schema.ToolResult{
-		ToolCallID: call.ID,
-		Output:     "晴天, 25度",
-		IsError:    false,
-	}
-}
-
 func main() {
+	var (
+		prompt string
+	)
+
+	fs := pflag.NewFlagSet("kx", pflag.ContinueOnError)
+	fs.StringVarP(&prompt, "prompt", "p", "", "user input prompt")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(2)
+	}
+
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
 	w, _ := os.Getwd()
 	r := tools.NewRegistry()
 	r.Register(tools.NewReadFileTool(w))
+	r.Register(tools.NewWriteFileTool(w))
+	r.Register(tools.NewEditFileTool(w))
+	r.Register(tools.NewBashTool(w))
 
 	core := core.NewAgentCore(p, r, w)
-	err := core.Run(context.Background(), "使用工具读取hello.txt, 我的名字是什么")
+	err := core.Run(context.Background(), prompt)
 	if err != nil {
 		panic(err)
 	}
