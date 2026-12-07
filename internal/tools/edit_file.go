@@ -153,7 +153,7 @@ func (re *EditFileTool) lineByLineReplace(context, oldText, newText string) (str
 	}
 
 	if matchCount > 1 {
-		return "", fmt.Errorf("匹配到%d处相似代码, 请提供更多上下文代码保证唯一性")
+		return "", fmt.Errorf("匹配到%d处相似代码, 请提供更多上下文代码保证唯一性", matchCount)
 	}
 
 	var newContentLines []string
