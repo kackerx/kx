@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	ctxPkg "github.com/kackerx/kx/internal/context"
 	"github.com/kackerx/kx/internal/core"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/tools"
@@ -28,13 +29,14 @@ func main() {
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
 	w, _ := os.Getwd()
 	reporter := core.NewTerminalReporter()
+	composer := ctxPkg.NewPromptComposer(w)
 	r := tools.NewRegistry()
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
 	r.Register(tools.NewEditFileTool(w))
 	r.Register(tools.NewBashTool(w))
 
-	core := core.NewAgentCore(p, r, reporter, w)
+	core := core.NewAgentCore(p, r, reporter, w, composer)
 	err := core.Run(context.Background(), prompt)
 	if err != nil {
 		panic(err)

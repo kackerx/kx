@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	ctxPkg "github.com/kackerx/kx/internal/context"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
 	"github.com/kackerx/kx/internal/tools"
@@ -16,12 +17,14 @@ func NewAgentCore(
 	r tools.Registry,
 	reporter Reporter,
 	workspace string,
+	composer *ctxPkg.PromptComposer,
 ) *AgentCore {
 	return &AgentCore{
 		provider:  p,
 		registry:  r,
 		reporter:  reporter,
 		Workspace: workspace,
+		composer:  composer,
 	}
 }
 
@@ -29,6 +32,7 @@ type AgentCore struct {
 	provider provider.LLMProvider
 	registry tools.Registry
 	reporter Reporter
+	composer *ctxPkg.PromptComposer
 
 	Workspace string
 	mux       sync.Mutex
@@ -39,7 +43,7 @@ const maxStep = 15
 func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 	slog.InfoContext(ctx, "[core]", "workspace", a.Workspace)
 	contextHistory := schema.Messages{
-		{Role: schema.RoleSystem, Content: "You are kx-claw, an expert coding assistant. You have full access to tools"},
+		a.composer.Build(),
 		{Role: schema.RoleUser, Content: userPrompt},
 	}
 
