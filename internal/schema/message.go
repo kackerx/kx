@@ -20,6 +20,10 @@ type Message struct {
 	ReasoningContent string
 }
 
+func (m *Message) IsTool() bool {
+	return m.Role == RoleTool
+}
+
 type Messages []*Message
 
 type ToolCall struct {

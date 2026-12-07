@@ -59,6 +59,14 @@ func (c *countingTool) Execute(ctx context.Context, args json.RawMessage) (strin
 	return "ok", nil
 }
 
+// newTestSession builds a session seeded with one user turn, mirroring what the CLI does.
+func newTestSession(t *testing.T, userPrompt string) *Session {
+	t.Helper()
+	sess := NewSession("test", t.TempDir())
+	sess.Append(&schema.Message{Role: schema.RoleUser, Content: userPrompt})
+	return sess
+}
+
 func TestAgentCore_Run_NormalReActFlow(t *testing.T) {
 	tool := &countingTool{
 		name: "get_order",
@@ -84,8 +92,8 @@ func TestAgentCore_Run_NormalReActFlow(t *testing.T) {
 		},
 	}
 
-	agent := NewAgentCore(prov, reg, noopReporter{}, t.TempDir(), ctxPkg.NewPromptComposer(t.TempDir()))
-	if err := agent.Run(context.Background(), "查订单 10086"); err != nil {
+	agent := NewAgentCore(prov, reg, noopReporter{}, ctxPkg.NewPromptComposer(t.TempDir()))
+	if err := agent.Run(context.Background(), newTestSession(t, "查订单 10086")); err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 	if tool.execCount != 1 {
@@ -124,8 +132,8 @@ func TestAgentCore_Run_MaxStepsGuard(t *testing.T) {
 	}
 	prov := &stubProvider{responses: responses}
 
-	agent := NewAgentCore(prov, reg, noopReporter{}, t.TempDir(), ctxPkg.NewPromptComposer(t.TempDir()))
-	err := agent.Run(context.Background(), "一直 ping")
+	agent := NewAgentCore(prov, reg, noopReporter{}, ctxPkg.NewPromptComposer(t.TempDir()))
+	err := agent.Run(context.Background(), newTestSession(t, "一直 ping"))
 	if err == nil {
 		t.Fatalf("expected maxStep error, got nil (loop silently succeeded after hitting maxStep)")
 	}
@@ -156,8 +164,8 @@ func TestAgentCore_Run_RepeatedToolCallGuard(t *testing.T) {
 		},
 	}
 
-	agent := NewAgentCore(prov, reg, noopReporter{}, t.TempDir(), ctxPkg.NewPromptComposer(t.TempDir()))
-	if err := agent.Run(context.Background(), "读一个不存在的文件"); err != nil {
+	agent := NewAgentCore(prov, reg, noopReporter{}, ctxPkg.NewPromptComposer(t.TempDir()))
+	if err := agent.Run(context.Background(), newTestSession(t, "读一个不存在的文件")); err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 
@@ -186,8 +194,8 @@ func TestAgentCore_Run_ContextCanceled(t *testing.T) {
 	prov := &stubProvider{
 		responses: []*schema.Message{{Role: schema.RoleAssistant, Content: "should not run"}},
 	}
-	agent := NewAgentCore(prov, tools.NewRegistry(), noopReporter{}, t.TempDir(), ctxPkg.NewPromptComposer(t.TempDir()))
-	err := agent.Run(ctx, "hello")
+	agent := NewAgentCore(prov, tools.NewRegistry(), noopReporter{}, ctxPkg.NewPromptComposer(t.TempDir()))
+	err := agent.Run(ctx, newTestSession(t, "hello"))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}

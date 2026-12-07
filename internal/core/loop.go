@@ -16,15 +16,13 @@ func NewAgentCore(
 	p provider.LLMProvider,
 	r tools.Registry,
 	reporter Reporter,
-	workspace string,
 	composer *ctxPkg.PromptComposer,
 ) *AgentCore {
 	return &AgentCore{
-		provider:  p,
-		registry:  r,
-		reporter:  reporter,
-		Workspace: workspace,
-		composer:  composer,
+		provider: p,
+		registry: r,
+		reporter: reporter,
+		composer: composer,
 	}
 }
 
@@ -34,25 +32,23 @@ type AgentCore struct {
 	reporter Reporter
 	composer *ctxPkg.PromptComposer
 
-	Workspace string
-	mux       sync.Mutex
+	mux sync.Mutex
 }
 
 const maxStep = 15
 
-func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
-	slog.InfoContext(ctx, "[core]", "workspace", a.Workspace)
-	contextHistory := schema.Messages{
-		a.composer.Build(),
-		{Role: schema.RoleUser, Content: userPrompt},
-	}
+func (a *AgentCore) Run(ctx context.Context, session *Session) error {
+	slog.InfoContext(ctx, "[core]", "workspace", session.WorkDir)
 
+	systemMsg := a.composer.Build()
 	toolCount := map[string]int{}
-
 	for step := range maxStep {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+
+		var contextHistory = schema.Messages{systemMsg}
+		contextHistory = append(contextHistory, session.GetWorkingMemory(6)...)
 
 		a.reporter.OnStepStart(ctx, step)
 		respMsg, err := a.provider.Generate(ctx, contextHistory, a.registry.GetAvailableTools())
@@ -60,7 +56,7 @@ func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 			return err
 		}
 
-		contextHistory = append(contextHistory, respMsg)
+		session.Append(respMsg)
 		if respMsg.Content != "" && len(respMsg.ToolCalls) != 0 {
 			a.reporter.OnStep(ctx, respMsg.Content)
 		}
@@ -98,7 +94,7 @@ func (a *AgentCore) Run(ctx context.Context, userPrompt string) error {
 			})
 		}
 		wg.Wait()
-		contextHistory = append(contextHistory, observationMsgs...)
+		session.Append(observationMsgs...)
 	}
 
 	return fmt.Errorf("[core] 最大次数:%d", maxStep)
