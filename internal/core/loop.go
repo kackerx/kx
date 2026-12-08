@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
-	ctxPkg "github.com/kackerx/kx/internal/context"
+	"github.com/kackerx/kx/internal/contextmgr"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
 	"github.com/kackerx/kx/internal/tools"
@@ -16,14 +16,14 @@ func NewAgentCore(
 	p provider.LLMProvider,
 	r tools.Registry,
 	reporter Reporter,
-	composer *ctxPkg.PromptComposer,
+	composer *contextmgr.PromptComposer,
 ) *AgentCore {
 	return &AgentCore{
 		provider:  p,
 		registry:  r,
 		reporter:  reporter,
 		composer:  composer,
-		compactor: ctxPkg.NewCompactor(500000, 6),
+		compactor: contextmgr.NewCompactor(500000, 6),
 	}
 }
 
@@ -31,10 +31,8 @@ type AgentCore struct {
 	provider  provider.LLMProvider
 	registry  tools.Registry
 	reporter  Reporter
-	composer  *ctxPkg.PromptComposer
-	compactor *ctxPkg.Compactor
-
-	mux sync.Mutex
+	composer  *contextmgr.PromptComposer
+	compactor *contextmgr.Compactor
 }
 
 const maxStep = 15
@@ -42,6 +40,7 @@ const maxStep = 15
 func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 	slog.InfoContext(ctx, "[core]", "workspace", session.WorkDir)
 
+	var mu sync.Mutex
 	systemMsg := a.composer.Build()
 	toolCount := map[string]int{}
 	for step := range maxStep {
@@ -51,7 +50,7 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 
 		// 截取压缩
 		var contextHistory = schema.Messages{systemMsg}
-		contextHistory = append(contextHistory, session.GetWorkingMemory(6)...)
+		contextHistory = append(contextHistory, session.GetHistory()...)
 		compactedHistory := a.compactor.Compact(ctx, contextHistory)
 
 		a.reporter.OnStepStart(ctx, step)
@@ -75,21 +74,31 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 		var wg sync.WaitGroup
 		for i, tool := range respMsg.ToolCalls {
 			wg.Go(func() {
+				defer func() {
+					if err := recover(); err != nil {
+						slog.ErrorContext(ctx, "[core] toolcall panic", "err", err)
+						observationMsgs[i] = &schema.Message{
+							Role:       schema.RoleTool,
+							ToolCallID: tool.ID,
+							Content:    fmt.Sprintf("tool panic: %v", err)}
+					}
+				}()
 				name := tool.Name
 				args := string(tool.Arguments)
 				key := name + "\x00" + args
+				mu.Lock()
 				if cnt := toolCount[key]; cnt >= 3 {
 					observationMsgs[i] = &schema.Message{
 						Role:       schema.RoleTool,
 						Content:    fmt.Sprintf("工具: %s, 连续同参数: %s, 执行%d次, 换一种方式处理", name, args, cnt),
 						ToolCallID: tool.ID,
 					}
+					mu.Unlock()
 					return
 				}
 
-				a.mux.Lock()
 				toolCount[key]++
-				a.mux.Unlock()
+				mu.Unlock()
 				a.reporter.OnToolCall(ctx, tool.Name, string(tool.Arguments))
 				ret := a.registry.Execute(ctx, tool)
 				a.reporter.OnToolResult(ctx, tool.Name, ret.Output, ret.IsError)

@@ -1,4 +1,4 @@
-package context
+package contextmgr
 
 import (
 	"fmt"

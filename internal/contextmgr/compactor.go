@@ -1,4 +1,4 @@
-package context
+package contextmgr
 
 import (
 	"context"
@@ -30,34 +30,33 @@ func (c *Compactor) Compact(ctx context.Context, msgs schema.Messages) schema.Me
 	var compacted schema.Messages
 	msgCount := len(msgs)
 	// 受保护的Working Memory起始索引
-	protectStartIndex := max(msgCount - c.RetainLastMsgs, 0)
+	protectStartIndex := max(msgCount-c.RetainLastMsgs, 1)
+	for protectStartIndex > 1 && msgs[protectStartIndex].IsTool() {
+		protectStartIndex--
+	}
 
 	for i, msg := range msgs {
-		if msg.IsSystem() {
-			compacted = append(compacted, msg)
-			continue
-		}
-
 		newMsg := *msg
 		isInWorkingMemory := i >= protectStartIndex
 
 		// 双重降级防线
+		charMsg := []rune(newMsg.Content)
 		if msg.IsTool() {
 			if !isInWorkingMemory {
-				if len(msg.Content) > 200 {
-					newMsg.Content = fmt.Sprintf("...[早起工具输出被清理, 原始长度: %d]...", len(msg.Content))
+				if len(charMsg) > 200 {
+					newMsg.Content = fmt.Sprintf("...[早起工具输出被清理, 原始长度: %d]...", len(charMsg))
 				}
 			} else {
 				// 短期记忆, 单条过大也要截断防OOM(Head-Tail Truncation)
 				const maxKeep = 1000
-				if len(msg.Content) > maxKeep {
-					head := newMsg.Content[:500]
-					tail := newMsg.Content[len(newMsg.Content)-500:]
-					newMsg.Content = fmt.Sprintf("%s\n\n...[内容过长截断%d字节]...\n\n%s", head, len(msg.Content)-maxKeep, tail)
+				if len(charMsg) > maxKeep {
+					head := string(charMsg[:500])
+					tail := string(charMsg[len(charMsg)-500:])
+					newMsg.Content = fmt.Sprintf("%s\n\n...[内容过长截断%d字节]...\n\n%s", head, len(charMsg)-maxKeep, tail)
 				}
 			}
 
-		} else if msg.IsAssistant() && !isInWorkingMemory && len(msg.Content) > 200 {
+		} else if msg.IsAssistant() && !isInWorkingMemory && len(charMsg) > 200 {
 			newMsg.Content = "...[早期推理过程已折叠]..."
 		}
 
@@ -72,9 +71,9 @@ func (c *Compactor) Compact(ctx context.Context, msgs schema.Messages) schema.Me
 func (c *Compactor) estimateLength(msgs schema.Messages) int {
 	var length int
 	for _, msg := range msgs {
-		length += len(msg.Content)
+		length += len([]rune(msg.Content)) + len([]rune(msg.ReasoningContent))
 		for _, tool := range msg.ToolCalls {
-			length += len(tool.Name) + len(tool.Arguments)
+			length += len([]rune(tool.Name)) + len((tool.Arguments))
 		}
 	}
 

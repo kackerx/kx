@@ -64,6 +64,10 @@ func (s *Session) GetWorkingMemory(limit int) schema.Messages {
 	return res
 }
 
+func (s *Session) GetHistory() schema.Messages {
+	return s.history
+}
+
 type SessionManager struct {
 	sessions map[string]*Session
 	mu       sync.RWMutex

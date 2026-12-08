@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	ctxPkg "github.com/kackerx/kx/internal/context"
+	"github.com/kackerx/kx/internal/contextmgr"
 	"github.com/kackerx/kx/internal/core"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
@@ -33,7 +33,7 @@ func main() {
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
 	w, _ := os.Getwd()
 	reporter := core.NewTerminalReporter()
-	composer := ctxPkg.NewPromptComposer(w)
+	composer := contextmgr.NewPromptComposer(w)
 	r := tools.NewRegistry()
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
