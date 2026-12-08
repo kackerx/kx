@@ -1,6 +1,8 @@
 package schema
 
-import "encoding/json"
+import (
+	"encoding/json"
+)
 
 type Role string
 
@@ -22,6 +24,14 @@ type Message struct {
 
 func (m *Message) IsTool() bool {
 	return m.Role == RoleTool
+}
+
+func (m *Message) IsSystem() bool {
+	return m.Role == RoleSystem
+}
+
+func (m *Message) IsAssistant() bool {
+	return m.Role == RoleAssistant
 }
 
 type Messages []*Message

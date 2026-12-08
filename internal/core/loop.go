@@ -19,18 +19,20 @@ func NewAgentCore(
 	composer *ctxPkg.PromptComposer,
 ) *AgentCore {
 	return &AgentCore{
-		provider: p,
-		registry: r,
-		reporter: reporter,
-		composer: composer,
+		provider:  p,
+		registry:  r,
+		reporter:  reporter,
+		composer:  composer,
+		compactor: ctxPkg.NewCompactor(500000, 6),
 	}
 }
 
 type AgentCore struct {
-	provider provider.LLMProvider
-	registry tools.Registry
-	reporter Reporter
-	composer *ctxPkg.PromptComposer
+	provider  provider.LLMProvider
+	registry  tools.Registry
+	reporter  Reporter
+	composer  *ctxPkg.PromptComposer
+	compactor *ctxPkg.Compactor
 
 	mux sync.Mutex
 }
@@ -47,11 +49,13 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 			return err
 		}
 
+		// 截取压缩
 		var contextHistory = schema.Messages{systemMsg}
 		contextHistory = append(contextHistory, session.GetWorkingMemory(6)...)
+		compactedHistory := a.compactor.Compact(ctx, contextHistory)
 
 		a.reporter.OnStepStart(ctx, step)
-		respMsg, err := a.provider.Generate(ctx, contextHistory, a.registry.GetAvailableTools())
+		respMsg, err := a.provider.Generate(ctx, compactedHistory, a.registry.GetAvailableTools())
 		if err != nil {
 			return err
 		}
