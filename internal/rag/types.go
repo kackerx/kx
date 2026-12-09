@@ -26,7 +26,7 @@ type ChildChunk struct {
 	ID             int64
 	DocID          int64
 	ParentID       int64
-	Ordinal        int64
+	Ordinal        int
 	AllowedRoles   []string
 	RawText        string // 子块原文
 	ContextualText string // 拼上文档/章节上下文前缀后的文本（同时用于 BM25 与 Embedding）

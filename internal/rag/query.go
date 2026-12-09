@@ -19,7 +19,7 @@ func init() {
 }
 
 func QueryChildChunk(ctx context.Context) ([]*ChildChunk, error) {
-	rows, err := db.Query(ctx, "select id, doc_id, parent_id, allowed_roles, raw_text, contextual_text from kb_chunks")
+	rows, err := db.Query(ctx, "select id, doc_id, parent_id, ordinal, allowed_roles, raw_text, contextual_text from kb_chunks")
 	if err != nil {
 		return nil, err
 	}

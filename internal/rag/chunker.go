@@ -2,66 +2,124 @@ package rag
 
 import (
 	"fmt"
-	"slices"
 	"strings"
+	"unicode/utf8"
 
-	"github.com/samber/lo"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 )
 
 func ChunkMarkdown(docTitle, rawContent string, maxChildRunes, overlapRunes int) []ParentBlock {
-	res := make([]ParentBlock, 0)
+	if maxChildRunes <= 0 {
+		maxChildRunes = 250
+	}
+	if overlapRunes < 0 || overlapRunes >= maxChildRunes {
+		overlapRunes = maxChildRunes / 5
+	}
+
 	secs := SplitMarkdown(rawContent)
-	for i, item := range secs {
-		if item.Body == "" {
+	res := make([]ParentBlock, 0, len(secs))
+	parentOrd := 0
+
+	for _, item := range secs {
+		if strings.TrimSpace(item.Body) == "" {
 			continue
 		}
-		parentBlock := ParentBlock{
-			Heading: strings.Join(item.Path, ">"),
-			Content: item.Body,
-			Ordinal: i,
+
+		heading := strings.Join(item.Path, " > ")
+		if heading == "" {
+			heading = docTitle
 		}
-		body := []rune(item.Body)
-		if len(body) > maxChildRunes {
-			rss := lo.Chunk(body, maxChildRunes)
-			for i, chunks := range rss {
-				newChunks := slices.Clone(chunks)
-				if i != 0 {
-					preChunks := rss[i-1]
-					preOverlap := preChunks[len(preChunks)-overlapRunes:]
-					newChunks = append(preOverlap, newChunks...)
-				}
-				if i != len(rss)-1 {
-					nextChunks := rss[i+1]
-					nextOverlap := nextChunks[:overlapRunes]
-					newChunks = append(newChunks, nextOverlap...)
-				}
-				parentBlock.Chunks = append(parentBlock.Chunks, ChildChunk{
-					ID:             0,
-					DocID:          0,
-					ParentID:       0,
-					AllowedRoles:   []string{"all"},
-					RawText:        string(newChunks),
-					Ordinal:        i,
-					ContextualText: fmt.Sprintf("[文档: %s | 章节: %s]\n%s", docTitle, strings.Join(item.Path, ">"), string(newChunks)),
-				})
-			}
-		} else {
-			parentBlock.Chunks = append(parentBlock.Chunks, ChildChunk{
-				ID:             0,
-				DocID:          0,
-				ParentID:       0,
-				AllowedRoles:   []string{"all"},
-				RawText:        string(body),
-				ContextualText: strings.Join(item.Path, ">"),
+
+		parent := ParentBlock{
+			Heading: heading,
+			Content: item.Body,
+			Ordinal: parentOrd,
+		}
+		parentOrd++
+
+		rawChunks := splitSectionIntoChunks(item.Body, maxChildRunes, overlapRunes)
+		for idx, raw := range rawChunks {
+			parent.Chunks = append(parent.Chunks, ChildChunk{
+				Ordinal:        idx,
+				RawText:        raw,
+				ContextualText: fmt.Sprintf("[文档: %s | 章节: %s]\n%s", docTitle, heading, raw),
 			})
 		}
-		res = append(res, parentBlock)
+		res = append(res, parent)
 	}
 
 	return res
+}
+
+// splitSectionIntoChunks 优先按段落边界贪心合并，保留完整表格，仅对超长非表格段落做安全滑窗切分。
+func splitSectionIntoChunks(body string, maxRunes, overlapRunes int) []string {
+	paras := strings.Split(body, "\n\n")
+	var (
+		chunks []string
+		buf    []string
+		bufLen int
+	)
+
+	flush := func() {
+		if len(buf) == 0 {
+			return
+		}
+		chunks = append(chunks, strings.Join(buf, "\n\n"))
+		buf = nil
+		bufLen = 0
+	}
+
+	for _, p := range paras {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		pLen := utf8.RuneCountInString(p)
+		isTable := strings.HasPrefix(p, "|")
+
+		// 表格段落整体保留，不从中间劈碎。
+		if isTable {
+			flush()
+			chunks = append(chunks, p)
+			continue
+		}
+
+		// 单个非表格段落超过上限，走安全固定步长滑窗。
+		if pLen > maxRunes {
+			flush()
+			chunks = append(chunks, slideRunes(p, maxRunes, overlapRunes)...)
+			continue
+		}
+
+		// 贪心合并短段落。
+		sepLen := 0
+		if len(buf) > 0 {
+			sepLen = 2
+		}
+		if bufLen+sepLen+pLen > maxRunes {
+			flush()
+		}
+		buf = append(buf, p)
+		bufLen += sepLen + pLen
+	}
+	flush()
+	return chunks
+}
+
+func slideRunes(s string, maxRunes, overlapRunes int) []string {
+	runes := []rune(s)
+	step := maxRunes - overlapRunes
+	var out []string
+	for start := 0; start < len(runes); start += step {
+		end := min(start+maxRunes, len(runes))
+		out = append(out, string(runes[start:end]))
+		if end == len(runes) {
+			break
+		}
+	}
+	return out
 }
 
 type Section struct {
