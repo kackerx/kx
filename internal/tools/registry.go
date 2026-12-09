@@ -11,18 +11,27 @@ import (
 	"github.com/kackerx/kx/internal/schema"
 )
 
+type ToolHandler func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult
+type MiddlewareFunc func(ToolHandler) ToolHandler
+
 type Registry interface {
 	Register(tool BaseTool)
 	GetAvailableTools() []schema.ToolDefinition
+	Use(mids ...MiddlewareFunc)
 	Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult
 }
 
 func NewRegistry() *registry {
-	return &registry{make(map[string]BaseTool)}
+	return &registry{tools: make(map[string]BaseTool)}
 }
 
 type registry struct {
+	mids  []MiddlewareFunc
 	tools map[string]BaseTool
+}
+
+func (re *registry) Use(mids ...MiddlewareFunc) {
+	re.mids = append(re.mids, mids...)
 }
 
 func (re *registry) Register(tool BaseTool) {
@@ -55,20 +64,28 @@ func (re *registry) Execute(ctx context.Context, call schema.ToolCall) schema.To
 		}
 	}
 
-	s, err := tool.Execute(ctx, call.Arguments)
-	if err != nil {
+	h := func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult {
+		s, err := tool.Execute(ctx, toolCall.Arguments)
+		if err != nil {
+			return schema.ToolResult{
+				ToolCallID: toolCall.ID,
+				Output:     fmt.Sprintf("[tools] 工具执行错误 %s: %v", toolCall.Name, err),
+				IsError:    true,
+			}
+		}
+
 		return schema.ToolResult{
-			ToolCallID: call.ID,
-			Output:     fmt.Sprintf("[tools] 工具执行错误 %s: %v", call.Name, err),
-			IsError:    true,
+			ToolCallID: toolCall.ID,
+			Output:     s,
+			IsError:    false,
 		}
 	}
 
-	return schema.ToolResult{
-		ToolCallID: call.ID,
-		Output:     s,
-		IsError:    false,
+	for _, v := range slices.Backward(re.mids) {
+		h = v(h)
 	}
+
+	return h(ctx, call)
 }
 
 type BaseTool interface {

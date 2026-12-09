@@ -19,7 +19,7 @@ func (te *TerminalReporter) OnToolResult(ctx context.Context, toolName string, r
 	if isError {
 		slog.ErrorContext(ctx, "[core] 🛠️ ❌ tool faild", "tool_name", toolName, "output", result)
 	} else {
-		// slog.InfoContext(ctx, "[core] 🛠️ ✅ tool success", "tool_name", toolName)
+		slog.InfoContext(ctx, "[core] 🛠️ ✅ tool success", "tool_name", toolName)
 	}
 }
 

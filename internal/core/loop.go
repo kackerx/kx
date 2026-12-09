@@ -16,14 +16,16 @@ func NewAgentCore(
 	p provider.LLMProvider,
 	r tools.Registry,
 	reporter Reporter,
-	composer *contextmgr.PromptComposer,
+	planMode bool,
 ) *AgentCore {
 	return &AgentCore{
 		provider:  p,
 		registry:  r,
 		reporter:  reporter,
-		composer:  composer,
+		planMode:  planMode,
 		compactor: contextmgr.NewCompactor(500000, 6),
+		recovery:  contextmgr.NewRecoveryManager(),
+		reminder:  NewReminderInjector(),
 	}
 }
 
@@ -31,18 +33,20 @@ type AgentCore struct {
 	provider  provider.LLMProvider
 	registry  tools.Registry
 	reporter  Reporter
-	composer  *contextmgr.PromptComposer
 	compactor *contextmgr.Compactor
+	recovery  *contextmgr.RecoveryManager
+	reminder  *ReminderInjector
+
+	planMode bool
 }
 
-const maxStep = 15
+const maxStep = 30
 
 func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 	slog.InfoContext(ctx, "[core]", "workspace", session.WorkDir)
 
-	var mu sync.Mutex
-	systemMsg := a.composer.Build()
-	toolCount := map[string]int{}
+	composer := contextmgr.NewPromptComposer(session.WorkDir, a.planMode)
+	systemMsg := composer.Build()
 	for step := range maxStep {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -69,46 +73,56 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 			return nil
 		}
 
-		// slog.InfoContext(ctx, "[core] 请求执行工具", "count", len(respMsg.ToolCalls))
-		observationMsgs := make(schema.Messages, len(respMsg.ToolCalls))
-		var wg sync.WaitGroup
-		for i, tool := range respMsg.ToolCalls {
-			wg.Go(func() {
-				defer func() {
-					if err := recover(); err != nil {
-						slog.ErrorContext(ctx, "[core] toolcall panic", "err", err)
-						observationMsgs[i] = &schema.Message{
-							Role:       schema.RoleTool,
-							ToolCallID: tool.ID,
-							Content:    fmt.Sprintf("tool panic: %v", err)}
-					}
-				}()
-				name := tool.Name
-				args := string(tool.Arguments)
-				key := name + "\x00" + args
-				mu.Lock()
-				if cnt := toolCount[key]; cnt >= 3 {
-					observationMsgs[i] = &schema.Message{
-						Role:       schema.RoleTool,
-						Content:    fmt.Sprintf("工具: %s, 连续同参数: %s, 执行%d次, 换一种方式处理", name, args, cnt),
-						ToolCallID: tool.ID,
-					}
-					mu.Unlock()
-					return
-				}
-
-				toolCount[key]++
-				mu.Unlock()
-				a.reporter.OnToolCall(ctx, tool.Name, string(tool.Arguments))
-				ret := a.registry.Execute(ctx, tool)
-				a.reporter.OnToolResult(ctx, tool.Name, ret.Output, ret.IsError)
-
-				observationMsgs[i] = &schema.Message{Role: schema.RoleTool, ToolCallID: tool.ID, Content: ret.Output}
-			})
-		}
-		wg.Wait()
-		session.Append(observationMsgs...)
+		msgs := a.toolCall(ctx, respMsg.ToolCalls)
+		session.Append(msgs...)
 	}
 
 	return fmt.Errorf("[core] 最大次数:%d", maxStep)
+}
+
+func (a *AgentCore) toolCall(ctx context.Context, toolCalls []schema.ToolCall) schema.Messages {
+	observationMsgs := make(schema.Messages, len(toolCalls))
+	reminderMsgs := make(schema.Messages, 0)
+	var wg sync.WaitGroup
+	results := make([]struct {
+		tool schema.ToolCall
+		ret  schema.ToolResult
+	}, len(toolCalls))
+	for i, tool := range toolCalls {
+		wg.Go(func() {
+			defer func() {
+				if err := recover(); err != nil {
+					slog.ErrorContext(ctx, "[core] toolcall panic", "err", err)
+					observationMsgs[i] = &schema.Message{
+						Role:       schema.RoleTool,
+						ToolCallID: tool.ID,
+						Content:    fmt.Sprintf("tool panic: %v", err)}
+				}
+			}()
+			a.reporter.OnToolCall(ctx, tool.Name, string(tool.Arguments))
+			ret := a.registry.Execute(ctx, tool)
+			finalOutput := ret.Output
+			if ret.IsError {
+				finalOutput = a.recovery.AnalyzeAndInject(tool.Name, ret.Output)
+			}
+			a.reporter.OnToolResult(ctx, tool.Name, finalOutput, ret.IsError)
+
+			results[i] = struct {
+				tool schema.ToolCall
+				ret  schema.ToolResult
+			}{
+				tool: tool,
+				ret:  ret,
+			}
+			observationMsgs[i] = &schema.Message{Role: schema.RoleTool, ToolCallID: tool.ID, Content: finalOutput}
+		})
+	}
+	wg.Wait()
+	for _, item := range results {
+		reminderMsg := a.reminder.CheckAndInject(ctx, item.tool, item.ret)
+		if reminderMsg != nil {
+			reminderMsgs = append(reminderMsgs, reminderMsg)
+		}
+	}
+	return append(observationMsgs, reminderMsgs...)
 }

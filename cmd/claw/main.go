@@ -8,7 +8,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kackerx/kx/internal/contextmgr"
 	"github.com/kackerx/kx/internal/core"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
@@ -19,6 +18,7 @@ import (
 func main() {
 	var (
 		prompt string
+		ctx    = context.Background()
 	)
 
 	fs := pflag.NewFlagSet("kx", pflag.ContinueOnError)
@@ -33,45 +33,79 @@ func main() {
 	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
 	w, _ := os.Getwd()
 	reporter := core.NewTerminalReporter()
-	composer := contextmgr.NewPromptComposer(w)
 	r := tools.NewRegistry()
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
 	r.Register(tools.NewEditFileTool(w))
 	r.Register(tools.NewBashTool(w))
+	r.Use(func(next tools.ToolHandler) tools.ToolHandler {
+		return func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult {
+			if toolCall.Name == "bash" && strings.Contains(string(toolCall.Arguments), "rm -rf") {
+				ok, reason := core.DefaultApprovalManager.WaitApproval(ctx, toolCall.ID, toolCall.Name, string(toolCall.Arguments), reporter)
+				slog.Info("approve result", "ok", ok, "reason", reason)
+				if !ok {
+					return schema.ToolResult{
+						ToolCallID: toolCall.ID,
+						Output:     reason,
+						IsError:    true,
+					}
+				}
+			}
+			return next(ctx, toolCall)
+		}
+	})
 
 	session := core.DefaultSessionManager.GetOrCreate("001", w)
-	ctx := context.Background()
-	agent := core.NewAgentCore(p, r, reporter, composer)
+	agent := core.NewAgentCore(p, r, reporter, false)
 
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 0, 6*1024), 1<<20)
-	for {
-		var input string
+	msgCh := make(chan string, 8)
+	// 唯一的读输入者：审批命令在这里直达，不经过 agent
+	go func() {
 		if prompt != "" {
-			input = prompt
-		} else {
-			if !sc.Scan() {
-				slog.InfoContext(ctx, "👋 byebye, bye EOF")
+			msgCh <- prompt
+			close(msgCh)
+			return
+		}
+		defer close(msgCh)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			switch {
+			case line == "":
+				continue
+			case strings.EqualFold(line, "exit"):
 				return
 			}
-			input = sc.Text()
+			if taskID, action, reason, ok := parseApproval(line); ok {
+				core.DefaultApprovalManager.ResolveApprove(ctx, taskID, action, reason)
+				continue
+			}
+			msgCh <- line // agent 在跑时，这里会阻塞，消息自然排队
 		}
-		switch {
-		case input == "":
-			continue
-		case strings.EqualFold(input, "exit"):
-			slog.InfoContext(ctx, "👋 byebye")
-			return
-		}
+		slog.Info("stdin EOF，退出")
+	}()
 
+	for input := range msgCh {
 		session.Append(&schema.Message{Role: schema.RoleUser, Content: input})
 		if err := agent.Run(ctx, session); err != nil {
-			slog.ErrorContext(ctx, "agent run failed", "err", err)
-		}
-
-		if prompt != "" {
-			return
+			slog.Error("agent run failed", "err", err)
 		}
 	}
+}
+
+func parseApproval(line string) (string, core.ApprovalAction, string, bool) {
+	if !strings.HasPrefix(line, "task:") {
+		return "", "", "", false
+	}
+	parts := strings.SplitN(line, ":", 4)
+	if len(parts) < 3 {
+		return "", "", "", false
+	}
+	action := core.ApprovalAction(strings.TrimSpace(parts[2]))
+	reason := ""
+	if len(parts) == 4 {
+		reason = strings.TrimSpace(parts[3])
+	}
+	return strings.TrimSpace(parts[1]), action, reason, true
 }
