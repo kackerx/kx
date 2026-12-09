@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/kackerx/kx/internal/contextmgr"
+	"github.com/kackerx/kx/internal/observability"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
 	"github.com/kackerx/kx/internal/tools"
@@ -92,6 +93,14 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 }
 
 func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema.Message) error {
+	ctx, rootSpan := observability.StartSpan(ctx, "Agent.Run")
+	rootSpan.Attribute("workdir", session.WorkDir)
+	rootSpan.Attribute("session_id", session.ID)
+	defer func() {
+		rootSpan.EndSpan()
+		observability.ExportToFile(rootSpan, session.WorkDir, session.ID)
+	}()
+
 	for step := range maxStep {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -102,9 +111,14 @@ func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema
 		contextHistory = append(contextHistory, session.GetHistory()...)
 		compactedHistory := a.compactor.Compact(ctx, contextHistory)
 
+		// step
+		stepCtx, stepSpan := observability.StartSpan(ctx, fmt.Sprintf("Step-%d", step))
+
 		a.reporter.OnStepStart(ctx, step)
 		respMsg, err := a.provider.Generate(ctx, compactedHistory, a.registry.GetAvailableTools())
 		if err != nil {
+			stepSpan.Attribute("error", err.Error())
+			stepSpan.EndSpan()
 			return err
 		}
 
@@ -115,10 +129,11 @@ func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema
 
 		if len(respMsg.ToolCalls) == 0 {
 			a.reporter.OnMessage(ctx, respMsg.Content)
+			stepSpan.EndSpan()
 			return nil
 		}
 
-		msgs := a.toolCall(ctx, respMsg.ToolCalls)
+		msgs := a.toolCall(stepCtx, respMsg.ToolCalls)
 		session.Append(msgs...)
 	}
 

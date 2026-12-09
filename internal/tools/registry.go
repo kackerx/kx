@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/kackerx/kx/internal/observability"
 	"github.com/kackerx/kx/internal/schema"
 )
 
@@ -55,6 +56,11 @@ func (re *registry) GetAvailableTools() []schema.ToolDefinition {
 }
 
 func (re *registry) Execute(ctx context.Context, call schema.ToolCall) schema.ToolResult {
+	ctx, span := observability.StartSpan(ctx, "Tool.Execute")
+	defer span.EndSpan()
+	span.Attribute("tool_name", call.Name)
+	span.Attribute("tool_args", string(call.Arguments))
+
 	tool, ok := re.tools[call.Name]
 	if !ok {
 		return schema.ToolResult{
@@ -67,12 +73,14 @@ func (re *registry) Execute(ctx context.Context, call schema.ToolCall) schema.To
 	h := func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult {
 		s, err := tool.Execute(ctx, toolCall.Arguments)
 		if err != nil {
+			span.Attribute("error", err.Error())
 			return schema.ToolResult{
 				ToolCallID: toolCall.ID,
 				Output:     fmt.Sprintf("[tools] 工具执行错误 %s: %v", toolCall.Name, err),
 				IsError:    true,
 			}
 		}
+		span.Attribute("output_preview", truncate(s))
 
 		return schema.ToolResult{
 			ToolCallID: toolCall.ID,
@@ -86,6 +94,14 @@ func (re *registry) Execute(ctx context.Context, call schema.ToolCall) schema.To
 	}
 
 	return h(ctx, call)
+}
+
+func truncate(s string) string {
+	rs := []rune(s)
+	if len(rs) > 100 {
+		rs = rs[:100]
+	}
+	return string(rs)
 }
 
 type BaseTool interface {

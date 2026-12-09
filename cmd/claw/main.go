@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kackerx/kx/internal/core"
+	"github.com/kackerx/kx/internal/observability"
 	"github.com/kackerx/kx/internal/provider"
 	"github.com/kackerx/kx/internal/schema"
 	"github.com/kackerx/kx/internal/tools"
@@ -34,7 +35,9 @@ func main() {
 	w, _ := os.Getwd()
 	reporter := core.NewTerminalReporter()
 	r := tools.NewRegistry()
-	agent := core.NewAgentCore(p, r, reporter, false)
+	session := core.DefaultSessionManager.GetOrCreate("001", w)
+	tracker := observability.NewCostTracker(p, "deepseek-flash", session)
+	agent := core.NewAgentCore(tracker, r, reporter, false)
 
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
@@ -58,7 +61,6 @@ func main() {
 		}
 	})
 
-	session := core.DefaultSessionManager.GetOrCreate("001", w)
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 0, 6*1024), 1<<20)
 	msgCh := make(chan string, 8)

@@ -23,8 +23,21 @@ type Session struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 
+	// 统计消耗
+	TotalPromptTokens     int64
+	TotalCompletionTokens int64
+	TotalCostCNY          float64
+
 	history schema.Messages
 	mu      sync.RWMutex
+}
+
+func (s *Session) RecordUsage(prompt, completion int64, cost float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.TotalPromptTokens += prompt
+	s.TotalCompletionTokens += completion
+	s.TotalCostCNY += cost
 }
 
 func (s *Session) Append(msgs ...*schema.Message) {

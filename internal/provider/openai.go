@@ -123,6 +123,10 @@ func (op *OpenAIProvider) Generate(ctx context.Context, messages schema.Messages
 		Role:             schema.RoleAssistant,
 		Content:          choice.Content,
 		ReasoningContent: reasoning,
+		Usage: &schema.Usage{
+			PromptTokens:     resp.Usage.PromptTokens,
+			CompletionTokens: resp.Usage.CompletionTokens,
+		},
 	}
 
 	for _, tc := range choice.ToolCalls {

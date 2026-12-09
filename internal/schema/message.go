@@ -13,13 +13,20 @@ const (
 	RoleTool      Role = "tool"
 )
 
+type Usage struct {
+	PromptTokens     int64 `json:"prompt_tokens,omitempty"`
+	CompletionTokens int64 `json:"completion_tokens,omitempty"`
+}
+
 type Message struct {
 	Role    Role   `json:"role,omitempty"`
 	Content string `json:"content,omitempty"`
 
-	ToolCalls        []ToolCall `json:"tool_calls"`
-	ToolCallID       string     `json:"tool_call_id"`
-	ReasoningContent string
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+
+	Usage *Usage `json:"usage,omitempty"`
 }
 
 func (m *Message) IsTool() bool {
