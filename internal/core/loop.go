@@ -40,6 +40,47 @@ type AgentCore struct {
 	planMode bool
 }
 
+func (a *AgentCore) RunSub(ctx context.Context, taskPrompt string) (string, error) {
+	systemMsg := &schema.Message{
+		Role:    schema.RoleSystem,
+		Content: "你是一个子agent听从主agent的命令, 执行完任务后返回详细报告",
+	}
+	contextHistory := schema.Messages{
+		systemMsg,
+		{
+			Role:    schema.RoleUser,
+			Content: taskPrompt,
+		},
+	}
+
+	for step := range maxStep {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+
+		a.reporter.OnStepStart(ctx, step)
+		respMsg, err := a.provider.Generate(ctx, contextHistory, a.registry.GetAvailableTools())
+		if err != nil {
+			return "", err
+		}
+
+		contextHistory = append(contextHistory, respMsg)
+		if respMsg.Content != "" && len(respMsg.ToolCalls) != 0 {
+			a.reporter.OnStep(ctx, respMsg.Content)
+		}
+
+		if len(respMsg.ToolCalls) == 0 {
+			a.reporter.OnMessage(ctx, respMsg.Content)
+			return respMsg.Content, nil
+		}
+
+		msgs := a.toolCall(ctx, respMsg.ToolCalls)
+		contextHistory = append(contextHistory, msgs...)
+	}
+
+	return "", fmt.Errorf("[core] 最大次数:%d", maxStep)
+}
+
 const maxStep = 30
 
 func (a *AgentCore) Run(ctx context.Context, session *Session) error {
@@ -47,6 +88,10 @@ func (a *AgentCore) Run(ctx context.Context, session *Session) error {
 
 	composer := contextmgr.NewPromptComposer(session.WorkDir, a.planMode)
 	systemMsg := composer.Build()
+	return a.run(ctx, session, systemMsg)
+}
+
+func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema.Message) error {
 	for step := range maxStep {
 		if err := ctx.Err(); err != nil {
 			return err

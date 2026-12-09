@@ -34,10 +34,13 @@ func main() {
 	w, _ := os.Getwd()
 	reporter := core.NewTerminalReporter()
 	r := tools.NewRegistry()
+	agent := core.NewAgentCore(p, r, reporter, false)
+
 	r.Register(tools.NewReadFileTool(w))
 	r.Register(tools.NewWriteFileTool(w))
 	r.Register(tools.NewEditFileTool(w))
 	r.Register(tools.NewBashTool(w))
+	r.Register(tools.NewSubagentTool(agent))
 	r.Use(func(next tools.ToolHandler) tools.ToolHandler {
 		return func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult {
 			if toolCall.Name == "bash" && strings.Contains(string(toolCall.Arguments), "rm -rf") {
@@ -56,8 +59,6 @@ func main() {
 	})
 
 	session := core.DefaultSessionManager.GetOrCreate("001", w)
-	agent := core.NewAgentCore(p, r, reporter, false)
-
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 0, 6*1024), 1<<20)
 	msgCh := make(chan string, 8)
