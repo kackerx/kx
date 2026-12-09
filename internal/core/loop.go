@@ -115,7 +115,7 @@ func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema
 		stepCtx, stepSpan := observability.StartSpan(ctx, fmt.Sprintf("Step-%d", step))
 
 		a.reporter.OnStepStart(ctx, step)
-		respMsg, err := a.provider.Generate(ctx, compactedHistory, a.registry.GetAvailableTools())
+		respMsg, err := a.provider.Generate(stepCtx, compactedHistory, a.registry.GetAvailableTools())
 		if err != nil {
 			stepSpan.Attribute("error", err.Error())
 			stepSpan.EndSpan()
@@ -134,6 +134,7 @@ func (a *AgentCore) run(ctx context.Context, session *Session, systemMsg *schema
 		}
 
 		msgs := a.toolCall(stepCtx, respMsg.ToolCalls)
+		stepSpan.EndSpan()
 		session.Append(msgs...)
 	}
 

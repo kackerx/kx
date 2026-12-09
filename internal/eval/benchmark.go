@@ -57,9 +57,9 @@ func (b *BenchmarkRunner) runSingleTest(ctx context.Context, tc TestCase) TestRe
 	}
 
 	r := tools.NewRegistry()
-	p := provider.NewDeepSeekOpenAIProvider("deepseek-flash")
+	p := provider.NewDeepSeekOpenAIProvider(b.modelName)
 	session := core.DefaultSessionManager.GetOrCreate(tc.ID, w)
-	tracker := observability.NewCostTracker(p, "deepseek-flash", session)
+	tracker := observability.NewCostTracker(p, b.modelName, session)
 	agent := core.NewAgentCore(tracker, r, core.NewTerminalReporter(), false)
 
 	r.Register(tools.NewReadFileTool(w))
