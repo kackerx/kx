@@ -31,3 +31,16 @@ type ChildChunk struct {
 	RawText        string // 子块原文
 	ContextualText string // 拼上文档/章节上下文前缀后的文本（同时用于 BM25 与 Embedding）
 }
+
+// SearchHit 表示一次召回命中的候选结果（同时带子块命中片段与回表拿到的完整父大块）。
+type SearchHit struct {
+	ChunkID       int64
+	ParentID      int64
+	DocID         int64
+	DocTitle      string
+	Heading       string
+	ChunkText     string  // 命中的子块原文
+	ParentContent string  // Parent-Child 回表拿到的完整父章节（喂给 LLM 看）
+	Score         float64 // 向量相似度 / BM25 分 / RRF 融合分 / Rerank 分
+	Source        string  // "vector" | "bm25" | "rrf" | "rerank"
+}
