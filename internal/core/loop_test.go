@@ -277,3 +277,118 @@ func TestApprovalManager_ApproveRejectAndCancel(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentCore_Run_PlanLifecycle_OuterLoopGuard_And_SessionIsolation(t *testing.T) {
+	reg := tools.NewRegistry()
+	// 关键架构验证：update_plan 以无状态单例(nil)注册到全局 Registry，
+	// 运行时完全依赖 loop.go 注入 ctx 的 per-session RunState！
+	reg.Register(tools.NewUpdatePlanTool(nil))
+	reg.Register(&countingTool{
+		name: "get_order",
+		fn: func(args json.RawMessage) (string, error) {
+			return `{"order_id":"10086","status":"PAID_NOT_SHIPPED","amount":50}`, nil
+		},
+	})
+
+	prov := &stubProvider{
+		responses: []*schema.Message{
+			// Step 0: 模型先制定 2 步 G4C 计划
+			{
+				Role: schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:   "call_plan_init",
+					Name: "update_plan",
+					Arguments: json.RawMessage(`{
+						"op":"init",
+						"goal":"核查并退款订单 10086",
+						"steps":[
+							{"id":"S1","action":"查询订单状态","checkpoint_criteria":"确认未发货"},
+							{"id":"S2","action":"执行退款","checkpoint_criteria":"拿到 refund_id"}
+						]
+					}`),
+				}},
+			},
+			// Step 1: 查订单并完成 S1
+			{
+				Role: schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{
+					{ID: "call_get", Name: "get_order", Arguments: json.RawMessage(`{"id":"10086"}`)},
+					{ID: "call_done_s1", Name: "update_plan", Arguments: json.RawMessage(`{"op":"complete","step_id":"S1","evidence":"PAID_NOT_SHIPPED, 50元"}`)},
+				},
+			},
+			// Step 2: 模型偷懒！S2 还没做就试图直接输出最终答案 -> 必须被外层完工护栏拦截！
+			{Role: schema.RoleAssistant, Content: "订单已查完，搞定了！"},
+			// Step 3: 被护栏拉回后，老老实实补齐 S2 验收
+			{
+				Role: schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:        "call_done_s2",
+					Name:      "update_plan",
+					Arguments: json.RawMessage(`{"op":"complete","step_id":"S2","evidence":"refund_id=RF-999"}`),
+				}},
+			},
+			// Step 4: 全部步骤已完成，外层护栏放行！
+			{Role: schema.RoleAssistant, Content: "订单 10086 已完成退款，单号 RF-999。"},
+		},
+	}
+
+	dir := t.TempDir()
+	agent := NewAgentCore(prov, reg, noopReporter{}, false)
+	sessA := NewSession("sess-A", dir)
+	sessA.Append(&schema.Message{Role: schema.RoleUser, Content: "帮我退掉订单 10086"})
+
+	if err := agent.Run(context.Background(), sessA); err != nil {
+		t.Fatalf("sessA run failed: %v", err)
+	}
+
+	// 1. 验证外层护栏确实拦截了 Step 2 的提前交卷，并推动走完 5 次模型调用
+	if prov.callCount != 5 {
+		t.Fatalf("expected 5 provider calls (including outer guard nudge), got %d", prov.callCount)
+	}
+	// Step 3 看到的最后一条消息必须是外层护栏注入的 <system_reminder>
+	step3Last := prov.seenMsgs[3][len(prov.seenMsgs[3])-1]
+	if step3Last.Role != schema.RoleUser || !strings.Contains(step3Last.Content, "外层检查拦截") || !strings.Contains(step3Last.Content, "S2(执行退款)") {
+		t.Fatalf("expected outer-loop guard reminder before step 3, got: %+v", step3Last)
+	}
+
+	// 2. 验证 S1/S2 均已完工，且 ActionRecord 自动审计记录了 4 次工具调用
+	if pending := sessA.State.PendingSteps(); len(pending) != 0 {
+		t.Fatalf("expected 0 pending steps, got %+v", pending)
+	}
+	actions := sessA.State.ActionsSnapshot()
+	if len(actions) != 4 {
+		t.Fatalf("expected 4 audited ActionRecords, got %d: %+v", len(actions), actions)
+	}
+
+	// 3. 多会话隔离验证：复用同一个 agent + registry 跑 sessB，sessB 的 State 必须是干净的，绝不串台！
+	provB := &stubProvider{
+		responses: []*schema.Message{
+			{
+				Role: schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:        "b_init",
+					Name:      "update_plan",
+					Arguments: json.RawMessage(`{"op":"init","goal":"会话B独立任务","steps":[{"id":"B1","action":"执行B"}]}`),
+				}},
+			},
+			{
+				Role: schema.RoleAssistant,
+				ToolCalls: []schema.ToolCall{{
+					ID:        "b_done",
+					Name:      "update_plan",
+					Arguments: json.RawMessage(`{"op":"complete","step_id":"B1","evidence":"ok"}`),
+				}},
+			},
+			{Role: schema.RoleAssistant, Content: "B done"},
+		},
+	}
+	agent.provider = provB
+	sessB := NewSession("sess-B", dir)
+	sessB.Append(&schema.Message{Role: schema.RoleUser, Content: "执行 B"})
+	if err := agent.Run(context.Background(), sessB); err != nil {
+		t.Fatalf("sessB run failed: %v", err)
+	}
+	if sessA.State.Plan.Goal != "核查并退款订单 10086" || sessB.State.Plan.Goal != "会话B独立任务" {
+		t.Fatalf("session state leaked! sessA=%q sessB=%q", sessA.State.Plan.Goal, sessB.State.Plan.Goal)
+	}
+}

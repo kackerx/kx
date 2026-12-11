@@ -44,6 +44,7 @@ func main() {
 	r.Register(tools.NewEditFileTool(w))
 	r.Register(tools.NewBashTool(w))
 	r.Register(tools.NewSubagentTool(agent))
+	r.Register(tools.NewUpdatePlanTool(nil)) // 无状态单例注册，运行时从 ctx 自动取当前 Session 的 RunState
 	r.Use(func(next tools.ToolHandler) tools.ToolHandler {
 		return func(ctx context.Context, toolCall schema.ToolCall) schema.ToolResult {
 			if toolCall.Name == "bash" && strings.Contains(string(toolCall.Arguments), "rm -rf") {

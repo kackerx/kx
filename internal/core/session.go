@@ -13,6 +13,7 @@ func NewSession(id, workDir string) *Session {
 		WorkDir:   workDir,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
+		State:     NewRunState(3),
 		history:   make(schema.Messages, 0),
 	}
 }
@@ -27,6 +28,9 @@ type Session struct {
 	TotalPromptTokens     int64
 	TotalCompletionTokens int64
 	TotalCostCNY          float64
+
+	// State 承载本会话独立的 G4C 计划、FactState 与 ActionRecord 审计（绝不挂在共享的 AgentCore 上！）
+	State *RunState
 
 	history schema.Messages
 	mu      sync.RWMutex
@@ -78,7 +82,11 @@ func (s *Session) GetWorkingMemory(limit int) schema.Messages {
 }
 
 func (s *Session) GetHistory() schema.Messages {
-	return s.history
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp := make(schema.Messages, len(s.history))
+	copy(cp, s.history)
+	return cp
 }
 
 type SessionManager struct {
